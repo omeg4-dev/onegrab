@@ -67,6 +67,87 @@ includes deleted pages, `--check` shows what would be downloaded without writing
 
 Try the UI without an account: `./scripts/fetch_samples.sh && onegrab serve --demo tests/samples`.
 
+## Write in your handwriting
+
+onegrab can learn your handwriting from pen ink and write new text into a OneNote page as real
+ink strokes, as if you had written it with the pen.
+
+```sh
+onegrab handwriting template                       # shows ten short sentences
+# write them with the pen on a page called Handschrift-Vorlage, then:
+onegrab sync https://contoso-my.sharepoint.com/personal/you/Documents/Notebook
+onegrab handwriting learn Handschrift-Vorlage
+onegrab handwriting write "Hallo Welt" --preview hallo.svg            # look first
+onegrab handwriting write --file text.txt --url "<link to a OneNote page>"
+```
+
+The template is ten short sentences with every letter, capital, umlaut and digit. Write them in
+your normal handwriting, joined-up writing included, one sentence per line. `learn` cuts them into
+letters, syllables and words and saves them to `~/.local/share/onegrab/handwriting.json`. Write
+the block two or three times to get variants; `learn Handschrift-Vorlage --notes FILE` adds notes
+you already wrote (see below).
+`write` opens the page in OneNote for the web with your saved sign-in, picks the pen on the Draw
+tab and draws every stroke with pen events, starting under the page title. `--size` sets the
+x-height in px, `--width` the line width, `--color black|blue|green|red` the pen, `--x`/`--y` the
+start, `--show` shows the browser.
+
+OneNote saves ink in the background, and closing the browser too early loses strokes without an
+error. So `write` draws in chunks of `--chunk` strokes (500) and after each chunk loads the page
+in a second, clean browser and counts the strokes it saved. A chunk that did not arrive is drawn
+again from that count. If nothing more arrives, it stops and prints how to resume: the same text
+with the printed `--seed` and `--start N`.
+
+The page link is the browser address of the page in OneNote for the web (it contains
+`wd=target(...)`). OneNote's REST API cannot create ink, which is why this drives the web editor.
+
+### Learn from notes you already wrote
+
+No template yet? onegrab can learn from ordinary handwritten notes, joined-up writing included,
+if you tell it what each line says:
+
+```sh
+onegrab handwriting lines "Chapter notes" --sheet lines.html --color "0, 140, 58"
+# open lines.html, then write transcript.txt:
+#   # page: Chapter notes
+#   # color: 0, 140, 58
+#   L13: · first point (p. 13)
+#   L14: · second point
+onegrab handwriting learn --notes transcript.txt
+```
+
+`--color` keeps only ink of one colour, so a teacher's red corrections stay out. Copy each line
+letter for letter, write `#` for a drawn arrow or a crossing-out, and leave out lines you cannot
+read. A transcript can list several pages, each with its own `# page:` header (a title or the
+page's HTML file).
+
+onegrab cuts every line into letters where joined-up letters meet, checks each cut against how
+wide and tall that letter usually is in your hand, and drops cuts that do not fit. Whole words and
+syllables are kept too, so `write` uses as much of your real joined writing as it can and only
+falls back to single letters for the rest. Two pages of notes give a usable result; every further
+page makes it better.
+
+Limits: characters that were never seen (for example `€`, or `x` if your notes have none) stop
+the run before anything is written; `learn` lists them. Capitals that were never seen are written
+as small letters. A missing `j` or `y` is built from your `i` or `u` plus the tail of your `g`,
+and `[ ]` from the height of your `(`. Writing takes roughly 10 ms per pen event, so a full page needs a few
+minutes.
+
+## Type text into a page
+
+```sh
+onegrab text check --url "<page link>"                     # list the text blocks, read only
+onegrab text paste --url "<page link>" --html answer.html  # new block under everything else
+onegrab text replace --url "<page link>" --block "Task 1" --html answer.html
+onegrab text delete --url "<page link>" --block "Task 1"
+```
+
+`--block` is the text the block begins with; it must match exactly one block. The HTML file
+is pasted through the clipboard, so tables, bold and `<mark>` (yellow) survive; CSS classes do
+not. Every change is confirmed in a second, clean browser before the editor closes. A delete
+that removes more than the block (Ctrl+A can reach the whole page, ink included) is undone with
+Ctrl+Z and reported. `check` opens the page in view mode, because merely opening a page in edit
+mode already changes the file.
+
 ## Desktop app
 
 Run onegrab in its own window without keeping a terminal open:
@@ -97,8 +178,8 @@ to remove the launcher entry and icon.
 
 - Tested on SharePoint-hosted class notebooks of one tenant. Personal OneDrive and other tenants use
   the same endpoints but are untested.
-- Handwriting is not exported: one2html does not render ink strokes (in my test of a sample with
-  handwriting, no ink appears in the HTML), and there is no handwriting recognition.
+- Handwriting is exported as SVG strokes by the fixed one2html build, but there is no handwriting
+  recognition: ink is not searchable.
 - If a section still fails to convert, it is listed as failed (with the converter's error), the
   original `.one` stays in `raw/`, and the other sections carry on.
 - The web UI has no login of its own and listens on `127.0.0.1` only. It rejects foreign `Host`

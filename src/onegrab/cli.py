@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import signal
 import socket
 import subprocess
@@ -180,6 +181,79 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--uninstall", action="store_true", help="Remove the desktop entry and icon."
     )
 
+    # 13. handwriting
+    hw_parser = subparsers.add_parser(
+        "handwriting", help="Learn your handwriting and write text into OneNote as pen ink."
+    )
+    hw_sub = hw_parser.add_subparsers(dest="hw_command", required=True)
+    hw_sub.add_parser("template", help="Show what to write with the pen on the template page.")
+    learn_parser = hw_sub.add_parser(
+        "learn", help="Learn from the synced template page, or from notes with a transcript."
+    )
+    learn_parser.add_argument(
+        "page", nargs="?", help="Title of the synced template page, or its HTML file."
+    )
+    learn_parser.add_argument(
+        "--notes", metavar="TRANSCRIPT", default=None,
+        help="Learn from ordinary notes instead: a transcript file (see handwriting lines).",
+    )
+    learn_parser.add_argument("--out", default=None, help="Output directory.")
+    lines_parser = hw_sub.add_parser(
+        "lines", help="Number the handwritten lines of a page, to write a transcript."
+    )
+    lines_parser.add_argument("page", help="Title of a synced page, or its HTML file.")
+    lines_parser.add_argument("--sheet", required=True, help="HTML file to save the sheet to.")
+    lines_parser.add_argument(
+        "--color", default=None, help="Only ink of this colour, e.g. '0, 140, 58'."
+    )
+    lines_parser.add_argument("--out", default=None, help="Output directory.")
+    write_parser = hw_sub.add_parser("write", help="Write text into a OneNote page as ink.")
+    write_parser.add_argument("text", nargs="?", default="-", help="Text, or - for stdin.")
+    write_parser.add_argument("--file", default=None, help="Read the text from a file.")
+    write_parser.add_argument("--url", default=None, help="Link to the OneNote page.")
+    write_parser.add_argument(
+        "--preview", metavar="SVG", default=None, help="Only save an SVG preview."
+    )
+    write_parser.add_argument(
+        "--size", type=float, default=None, help="x-height in px (default: as learned)."
+    )
+    write_parser.add_argument("--width", type=float, default=620, help="Line width in px.")
+    write_parser.add_argument(
+        "--line-height", type=float, default=3.6, help="Line pitch in x-heights."
+    )
+    write_parser.add_argument("--color", choices=("black", "blue", "green", "red"))
+    write_parser.add_argument("--x", type=float, default=0, help="px right of the title.")
+    write_parser.add_argument("--y", type=float, default=60, help="px below the title.")
+    write_parser.add_argument("--seed", type=int, default=None, help="Fix the jitter.")
+    write_parser.add_argument(
+        "--start", type=int, default=0, help="Skip strokes already written (resume)."
+    )
+    write_parser.add_argument(
+        "--chunk", type=int, default=500, help="Strokes per chunk, counted after each."
+    )
+    write_parser.add_argument("--show", action="store_true", help="Show the browser.")
+    write_parser.add_argument("--out", default=None, help="Output directory.")
+
+    # 14. text
+    text_parser = subparsers.add_parser(
+        "text", help="Type text into a OneNote page; each change is checked before closing."
+    )
+    text_sub = text_parser.add_subparsers(dest="text_command", required=True)
+    check_parser = text_sub.add_parser("check", help="List the text blocks of a page (read only).")
+    check_parser.add_argument("--block", default=None, help="Print the block beginning so.")
+    check_parser.add_argument("--screenshot", metavar="PNG", default=None)
+    check_parser.add_argument("--json", dest="as_json", action="store_true")
+    paste_parser = text_sub.add_parser("paste", help="Add an HTML file as a new block at the end.")
+    replace_parser = text_sub.add_parser("replace", help="Replace a block by an HTML file.")
+    delete_parser = text_sub.add_parser("delete", help="Delete a block.")
+    for sub in (check_parser, paste_parser, replace_parser, delete_parser):
+        sub.add_argument("--url", required=True, help="Link to the OneNote page.")
+        sub.add_argument("--show", action="store_true", help="Show the browser.")
+    for sub in (replace_parser, delete_parser):
+        sub.add_argument("--block", required=True, help="Text the block begins with.")
+    for sub in (paste_parser, replace_parser):
+        sub.add_argument("--html", required=True, help="HTML file; <mark> becomes yellow.")
+
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -192,6 +266,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         print("Login timed out.")
         return 1
+
+    if args.command == "handwriting":
+        return _handwriting(args)
+
+    if args.command == "text":
+        return _text(args)
 
     if args.command == "install-browser":
         return subprocess.call([sys.executable, "-m", "playwright", "install", "chromium"])
@@ -513,4 +593,184 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Installed {icon_path}")
         return 0
 
+    return 0
+
+
+def _text(args: argparse.Namespace) -> int:
+    from onegrab import textwriter as tw
+
+    try:
+        if args.text_command == "check":
+            info = tw.check_page(args.url, headless=not args.show, screenshot=args.screenshot)
+            if args.as_json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            elif args.block:
+                print(info["blocks"][tw.find_block(info["blocks"], args.block)]["text"])
+            else:
+                print(f"Page: {info['title']}")
+                for b in info["blocks"]:
+                    print(f"  at {b['x']},{b['y']}  {tw.norm(b['text'])[:70]}")
+            return 0
+        html = Path(args.html).expanduser() if getattr(args, "html", None) else None
+        tw.edit_page(
+            args.url,
+            args.text_command,
+            block=getattr(args, "block", None),
+            html_file=html,
+            headless=not args.show,
+        )
+    except Exception as exc:  # noqa: BLE001 - report browser failures as one line
+        print(f"Error: {exc}")
+        return 1
+    return 0
+
+
+def _handwriting(args: argparse.Namespace) -> int:
+    from onegrab import handwriting as hw
+
+    out_dir = OneGrab(out_dir=Path(args.out) if getattr(args, "out", None) else None).out_dir
+    lib_path = hw.default_library_path(out_dir)
+
+    if args.hw_command == "template":
+        print("Make a OneNote page called Handschrift-Vorlage and write these lines with the")
+        print("pen in your normal handwriting, joined-up is fine. One sentence per line,")
+        print("a little space between lines. Write the block two or three times for variety.")
+        print()
+        for line in hw.TEMPLATE_LINES:
+            print("   " + line)
+        print()
+        print("Then: onegrab sync <notebook link>")
+        print("      onegrab handwriting learn Handschrift-Vorlage")
+        print("Notes you already wrote can join in: see onegrab handwriting lines.")
+        return 0
+
+    def page_file(page: str) -> Path | None:
+        path = Path(page).expanduser()
+        if path.is_file():
+            return path
+        hits = hw.find_page(out_dir, page)
+        if not hits:
+            print(f"Error: no synced page titled {page!r}. Run onegrab sync first.")
+            return None
+        if len(hits) > 1:
+            print("Error: several pages have that title, pass the HTML file instead:")
+            for h in hits:
+                print(f"  {h}")
+            return None
+        return hits[0]
+
+    if args.hw_command == "lines":
+        path = page_file(args.page)
+        if path is None:
+            return 1
+        lines = hw.notes_lines(path.read_text(encoding="utf-8"), args.color)
+        Path(args.sheet).expanduser().write_text(hw.lines_sheet(lines), encoding="utf-8")
+        print(f"{len(lines)} lines. Open {args.sheet} and write a transcript file like this:")
+        print(f"  # page: {args.page}")
+        if args.color:
+            print(f"  # color: {args.color}")
+        print("  L3: what line 3 says, letter for letter (# for a drawn arrow)")
+        print("Leave out lines you cannot read. Then: onegrab handwriting learn --notes FILE")
+        return 0
+
+    if args.hw_command == "learn":
+        if not args.page and not args.notes:
+            print("Error: give the template page, --notes TRANSCRIPT, or both.")
+            return 1
+        pages = []
+        if args.page:  # the template: its transcript is known
+            path = page_file(args.page)
+            if path is None:
+                return 1
+            lines = hw.notes_lines(path.read_text(encoding="utf-8"))
+            texts = hw.template_texts(len(lines))
+            if texts is None:
+                print(
+                    f"Error: found {len(lines)} written lines, expected "
+                    f"{len(hw.TEMPLATE_LINES)} per block. Check them with: onegrab "
+                    f"handwriting lines {args.page} --sheet lines.html"
+                )
+                return 1
+            pages.append((lines, texts))
+        try:
+            if args.notes:
+                for page, texts, color in hw.parse_transcript(
+                    Path(args.notes).expanduser().read_text(encoding="utf-8")
+                ):
+                    path = page_file(page)
+                    if path is None:
+                        return 1
+                    pages.append((hw.notes_lines(path.read_text(encoding="utf-8"), color), texts))
+            lib, problems = hw.learn_notes(pages)
+        except ValueError as exc:
+            print(f"Error: {exc}")
+            return 1
+        for p in problems:
+            print(f"Warning: {p}")
+        hw.save_library(lib, lib_path)
+        chars = [k for k in lib["glyphs"] if len(k) == 1]
+        print(
+            f"Learned {len(chars)} characters and {len(lib['glyphs']) - len(chars)} "
+            f"syllables or words, x-height {lib['x_height']} px. Saved to {lib_path}"
+        )
+        missing = hw.missing_chars("abcdefghijklmnopqrstuvwxyzäöüß" + hw.CAPITALS, lib)
+        if missing:
+            print("Not seen yet, text with these cannot be written: " + " ".join(missing))
+        small = hw.written_small(lib)
+        if small:
+            print("Capitals not seen, written as small letters: " + " ".join(small))
+        return 0
+
+    if not lib_path.is_file():
+        print("Error: no handwriting learned yet. Start with: onegrab handwriting template")
+        return 1
+    if not args.url and not args.preview:
+        print("Error: give --url <page link> to write, or --preview FILE.svg to look first.")
+        return 1
+    if args.file:
+        text = Path(args.file).expanduser().read_text(encoding="utf-8")
+    elif args.text == "-":
+        text = sys.stdin.read()
+    else:
+        text = args.text
+    lib = hw.load_library(lib_path)
+    # A fixed seed draws the same strokes again, which --start needs to resume a page.
+    seed = args.seed if args.seed is not None else random.randrange(1_000_000)
+    try:
+        strokes = hw.layout(
+            text.strip("\n"),
+            lib,
+            x_height=args.size,
+            max_width=args.width,
+            line_height=args.line_height,
+            seed=seed,
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        return 1
+    if not strokes:
+        print("Error: nothing to write.")
+        return 1
+
+    if args.preview:
+        svg = hw.to_svg(strokes, lib["color"], lib["width"])
+        Path(args.preview).expanduser().write_text(svg, encoding="utf-8")
+        print(f"Preview saved to {args.preview}")
+    if args.url:
+        from onegrab.inkwriter import write_ink
+
+        print(f"{len(strokes)} strokes, seed {seed}. To resume: same text, --seed {seed} --start N")
+        try:
+            write_ink(
+                args.url,
+                strokes,
+                color=args.color,
+                offset=(args.x, args.y),
+                start=args.start,
+                chunk=args.chunk,
+                headless=not args.show,
+            )
+        except Exception as exc:  # noqa: BLE001 - report browser failures as one line
+            print(f"Error: {exc}")
+            return 1
     return 0

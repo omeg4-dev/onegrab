@@ -67,6 +67,11 @@ class Session:
             if self._pw_cm is not None:
                 self._pw_cm.__exit__(exc_type, exc_val, exc_tb)
 
+    @property
+    def playwright(self) -> Any:
+        """The running Playwright instance, to launch a second, clean browser."""
+        return self._pw
+
     def transport(self) -> PlaywrightTransport:
         """Return a PlaywrightTransport instance wrapping this session's context."""
         return PlaywrightTransport(self.context)
